@@ -427,7 +427,14 @@ export const PmsWorkspace: React.FC<Props> = ({ role, onLoggedOut }) => {
           )}
           {store && activeView === 'frontdesk' && <PmsFrontDeskView store={store} onAction={handleAction} />}
           {store && activeView === 'expenses' && <PmsExpensesView store={store} canDelete={canDelete} onAction={handleAction} />}
-          {store && activeView === 'guests' && <PmsGuestsView store={store} canDelete={canDelete} onAction={handleAction} />}
+          {store && activeView === 'guests' && (
+            <PmsGuestsView
+              store={store}
+              canDelete={canDelete}
+              onAction={handleAction}
+              onOpenFolio={(res) => setFolioResId(res.id)}
+            />
+          )}
           {store && activeView === 'availability' && <PmsAvailabilityView store={store} onAction={handleAction} />}
           {store && activeView === 'revenue' && (
             <PmsRevenueBreakdownView

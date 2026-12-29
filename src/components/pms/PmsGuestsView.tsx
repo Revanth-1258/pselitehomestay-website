@@ -13,19 +13,44 @@ import {
   IndianRupee,
   ShieldCheck,
   MessageCircle,
+  Phone,
+  X,
+  FileText,
+  StickyNote,
 } from 'lucide-react';
-import { BOOKING_SOURCES, type PmsStoreData } from '@/lib/pms/types';
-import { addDaysISO, buildWhatsAppLink, computeFolioSummary, datePart, exportToCsv, formatINR, formatShortDate, todayISO } from '@/lib/pms/helpers';
+import { BOOKING_SOURCES, type PmsReservation, type PmsStoreData } from '@/lib/pms/types';
+import {
+  addDaysISO,
+  buildWhatsAppLink,
+  computeFolioSummary,
+  datePart,
+  exportToCsv,
+  formatDateTimeDisplay,
+  formatINR,
+  formatShortDate,
+  getCategoryMeta,
+  getReservationAllNotes,
+  todayISO,
+} from '@/lib/pms/helpers';
 
 interface Props {
   store: PmsStoreData;
   canDelete?: boolean;
   onAction: (action: string, payload: Record<string, unknown>) => Promise<boolean>;
+  onOpenFolio?: (res: PmsReservation) => void;
 }
 
 type PeriodPreset = 'all' | 'this_month' | 'last_30' | 'last_90' | 'this_year' | 'custom';
 
-export const PmsGuestsView: React.FC<Props> = ({ store, canDelete = false, onAction }) => {
+function guestGroupKey(r: PmsReservation): string {
+  const digits = (r.guest.phone || '').replace(/\D/g, '');
+  if (digits.length >= 10) return `ph:${digits.slice(-10)}`;
+  if (digits.length >= 7) return `ph:${digits}`;
+  if (r.guest.email?.trim()) return `em:${r.guest.email.trim().toLowerCase()}`;
+  return `nm:${(r.guest.name || '').trim().toLowerCase()}`;
+}
+
+export const PmsGuestsView: React.FC<Props> = ({ store, canDelete = false, onAction, onOpenFolio }) => {
   const today = todayISO();
   const [tab, setTab] = useState<'analytics' | 'tpa'>('analytics');
   const [search, setSearch] = useState('');
@@ -35,6 +60,8 @@ export const PmsGuestsView: React.FC<Props> = ({ store, canDelete = false, onAct
   const [sourceFilter, setSourceFilter] = useState('ALL');
   const [repeatOnly, setRepeatOnly] = useState(false);
   const [vipOnly, setVipOnly] = useState(false);
+  const [selectedGuestKey, setSelectedGuestKey] = useState<string | null>(null);
+  const [includeCancelled, setIncludeCancelled] = useState(true);
 
   // TPA Form
   const [tName, setTName] = useState('');
@@ -67,8 +94,8 @@ export const PmsGuestsView: React.FC<Props> = ({ store, canDelete = false, onAct
       const ci = datePart(r.checkIn);
       if (ci < dateWindow.start || ci > dateWindow.end) continue;
       if (sourceFilter !== 'ALL' && r.source !== sourceFilter) continue;
-      const key = (r.guest.phone || r.guest.email || r.guest.name).toLowerCase().trim();
-      if (!key) continue;
+      const key = guestGroupKey(r);
+      if (key === 'nm:') continue;
       activeResCount++;
       const sum = computeFolioSummary(r).grandTotal;
       bySource[r.source] = (bySource[r.source] || 0) + 1;
@@ -287,19 +314,28 @@ export const PmsGuestsView: React.FC<Props> = ({ store, canDelete = false, onAct
                   <tr><td colSpan={8} className="p-8 text-center text-slate-400">Guest profiles auto-populate as bookings are created or synced.</td></tr>
                 ) : (
                   filteredGuests.map((g) => (
-                    <tr key={g.key} className="hover:bg-slate-50">
+                    <tr
+                      key={g.key}
+                      onClick={() => setSelectedGuestKey(g.key)}
+                      className="hover:bg-amber-50/60 cursor-pointer transition-colors"
+                      title="Click to view full stay history & folios"
+                    >
                       <td className="p-3 font-bold text-slate-900">
-                        {g.name}{' '}
+                        <span className="underline decoration-dotted decoration-slate-400 hover:text-[#B8860B]">{g.name}</span>{' '}
                         {g.isVip && <span className="px-1.5 py-0.5 rounded bg-amber-100 text-[#B8860B] text-[9px] font-extrabold uppercase">VIP</span>}
                         {g.stays > 1 && <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[9px] font-extrabold uppercase ml-1">Repeat</span>}
                       </td>
                       <td className="p-3 font-mono">{g.phone || '—'}</td>
                       <td className="p-3 text-slate-600">{g.city || '—'}</td>
                       <td className="p-3">{g.idInfo || '—'}</td>
-                      <td className="p-3 text-center font-bold">{g.stays}</td>
+                      <td className="p-3 text-center">
+                        <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 font-bold text-[11px]">
+                          {g.stays}
+                        </span>
+                      </td>
                       <td className="p-3 font-mono">{formatShortDate(g.lastStay)}</td>
                       <td className="p-3 text-right font-mono font-bold text-emerald-700">{formatINR(g.totalSpent)}</td>
-                      <td className="p-3 text-right">
+                      <td className="p-3 text-right" onClick={(e) => e.stopPropagation()}>
                         <a
                           href={buildWhatsAppLink(g.phone, `Namaste ${g.name}! Warm greetings from PS Elite Homestay Tirupati.`)}
                           target="_blank"
@@ -348,6 +384,179 @@ export const PmsGuestsView: React.FC<Props> = ({ store, canDelete = false, onAct
           </div>
         </div>
       )}
+
+      {/* Guest Stay History Drill-Down Modal */}
+      {selectedGuestKey && (() => {
+        const allMatches = store.reservations
+          .filter((r) => guestGroupKey(r) === selectedGuestKey)
+          .sort((a, b) => b.checkIn.localeCompare(a.checkIn));
+        const shown = includeCancelled ? allMatches : allMatches.filter((r) => r.status !== 'Cancelled' && r.status !== 'No Show');
+        const profile = analytics.guests.find((g) => g.key === selectedGuestKey);
+        const lead = allMatches[0];
+        if (!lead) return null;
+
+        const validStays = allMatches.filter((r) => r.status !== 'Cancelled' && r.status !== 'No Show');
+        const totalNights = validStays.reduce((a, r) => a + Math.max(1, r.nights), 0);
+        const lifetimeSpend = validStays.reduce((a, r) => a + computeFolioSummary(r).grandTotal, 0);
+        const totalPaid = validStays.reduce((a, r) => a + computeFolioSummary(r).netPaid, 0);
+        const totalDue = validStays.reduce((a, r) => a + Math.max(0, computeFolioSummary(r).balanceDue), 0);
+
+        return (
+          <div className="fixed inset-0 z-[220] bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto" onClick={() => setSelectedGuestKey(null)}>
+            <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
+              {/* Modal Header */}
+              <div className="px-6 py-4 bg-[#141926] text-white flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-lg font-extrabold">{profile?.name || lead.guest.name}</h2>
+                    {profile?.isVip && <span className="px-2 py-0.5 rounded-full bg-[#D4AF37] text-black text-[9px] font-extrabold uppercase">VIP</span>}
+                    {validStays.length > 1 && <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[9px] font-extrabold uppercase">Repeat Guest</span>}
+                  </div>
+                  <p className="text-xs text-slate-300 mt-0.5">
+                    {lead.guest.phone || 'No phone'}
+                    {lead.guest.email ? ` · ${lead.guest.email}` : ''}
+                    {profile?.city ? ` · ${profile.city}` : ''}
+                    {profile?.idInfo ? ` · ID: ${profile.idInfo}` : ''}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {lead.guest.phone && (
+                    <>
+                      <a href={`tel:${lead.guest.phone}`} className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold inline-flex items-center gap-1">
+                        <Phone className="w-3.5 h-3.5" /> Call
+                      </a>
+                      <a href={buildWhatsAppLink(lead.guest.phone, `Namaste ${lead.guest.name}! Warm greetings from PS Elite Homestay Tirupati.`)} target="_blank" rel="noopener noreferrer" className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-bold inline-flex items-center gap-1">
+                        <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+                      </a>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportToCsv(
+                        `ps-elite-guest-${(lead.guest.name || 'guest').replace(/\s+/g, '-').toLowerCase()}.csv`,
+                        ['Folio', 'Check-In', 'Check-Out', 'Nights', 'Room', 'AC/Non-AC', 'Source', 'Status', 'Rate/Nt', 'Total', 'Paid', 'Payment Dates', 'Due', 'Notes'],
+                        shown.map((r) => {
+                          const rm = r.roomId ? store.rooms.find((x) => x.id === r.roomId) : undefined;
+                          const s = computeFolioSummary(r);
+                          const payDates = r.payments.map((p) => `${p.mode} ₹${p.amount} (${formatShortDate(p.date)})`).join('; ');
+                          return [r.folioNo, r.checkIn, r.checkOut, r.nights, rm?.number || 'TBA', r.acPreference || 'AC', r.source, r.status, r.ratePerNight, s.grandTotal, s.netPaid, payDates, s.balanceDue, getReservationAllNotes(r).join(' | ')];
+                        })
+                      )
+                    }
+                    className="px-3 py-1.5 rounded-lg bg-[#D4AF37] text-black text-xs font-extrabold inline-flex items-center gap-1"
+                  >
+                    <Download className="w-3.5 h-3.5" /> CSV
+                  </button>
+                  <button type="button" onClick={() => setSelectedGuestKey(null)} className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* KPI Strip */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 px-6 py-3 bg-slate-50 border-b border-slate-200 text-xs">
+                <div><span className="text-[10px] font-bold uppercase text-slate-500 block">Total Stays</span><span className="text-lg font-extrabold font-mono text-slate-900">{validStays.length}</span></div>
+                <div><span className="text-[10px] font-bold uppercase text-slate-500 block">Total Nights</span><span className="text-lg font-extrabold font-mono text-slate-900">{totalNights}</span></div>
+                <div><span className="text-[10px] font-bold uppercase text-slate-500 block">Lifetime Spend</span><span className="text-lg font-extrabold font-mono text-emerald-700">{formatINR(lifetimeSpend)}</span></div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase text-slate-500 block">Paid / Due</span>
+                  <span className="text-sm font-extrabold font-mono text-emerald-700">{formatINR(totalPaid)}</span>{' '}
+                  <span className={`text-xs font-mono font-bold ${totalDue > 0 ? 'text-rose-600' : 'text-slate-400'}`}>/ {formatINR(totalDue)} due</span>
+                </div>
+              </div>
+
+              {/* Filter Row */}
+              <div className="px-6 py-2.5 border-b border-slate-100 flex items-center justify-between text-xs">
+                <span className="font-bold text-slate-600">Showing {shown.length} reservation record(s) (newest first)</span>
+                <label className="inline-flex items-center gap-1.5 font-bold text-slate-600 cursor-pointer">
+                  <input type="checkbox" checked={includeCancelled} onChange={(e) => setIncludeCancelled(e.target.checked)} className="accent-[#141926]" />
+                  Include Cancelled / No Show
+                </label>
+              </div>
+
+              {/* Stay-by-Stay Table */}
+              <div className="overflow-auto flex-1">
+                <table className="w-full text-left border-collapse text-xs min-w-[820px]">
+                  <thead className="sticky top-0 bg-slate-100 text-[10px] uppercase text-slate-600">
+                    <tr>
+                      <th className="p-3">Folio #</th>
+                      <th className="p-3">Stay Dates &amp; Nights</th>
+                      <th className="p-3">Room &amp; Mode</th>
+                      <th className="p-3">Source / Status</th>
+                      <th className="p-3 text-right">Total / Paid</th>
+                      <th className="p-3">Payment Dates</th>
+                      <th className="p-3 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {shown.map((r) => {
+                      const rm = r.roomId ? store.rooms.find((x) => x.id === r.roomId) : undefined;
+                      const sum = computeFolioSummary(r);
+                      const notes = getReservationAllNotes(r);
+                      return (
+                        <tr key={r.id} className="hover:bg-amber-50/40 align-top">
+                          <td className="p-3 font-mono font-bold text-[#B8860B]">{r.folioNo}</td>
+                          <td className="p-3">
+                            <div className="font-semibold text-slate-900">{formatDateTimeDisplay(r.checkIn)}</div>
+                            <div className="text-[11px] text-slate-500">→ {formatDateTimeDisplay(r.checkOut)} ({r.nights} nt)</div>
+                            {notes.length > 0 && (
+                              <div className="mt-1 inline-flex items-center gap-1 text-[10px] text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded max-w-[240px] truncate">
+                                <StickyNote className="w-3 h-3 shrink-0" />
+                                <span className="truncate">{notes[0]}</span>
+                              </div>
+                            )}
+                          </td>
+                          <td className="p-3">
+                            <div className="font-bold text-slate-900">{rm ? `Rm ${rm.number}` : 'Unallocated'} · {getCategoryMeta(r.categoryId).shortName}</div>
+                            <span className={`inline-block mt-0.5 text-[9px] font-extrabold px-1.5 py-0.5 rounded ${(r.acPreference || 'AC') === 'AC' ? 'bg-sky-100 text-sky-800' : 'bg-amber-100 text-amber-800'}`}>
+                              {r.acPreference || 'AC'}
+                            </span>
+                          </td>
+                          <td className="p-3">
+                            <div className="font-semibold">{r.source}</div>
+                            <span className="inline-block mt-0.5 px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold text-[10px]">{r.status}</span>
+                          </td>
+                          <td className="p-3 text-right font-mono">
+                            <div className="font-bold text-slate-900">{formatINR(sum.grandTotal)}</div>
+                            <div className="text-[10px] text-emerald-700 font-bold">Paid {formatINR(sum.netPaid)}</div>
+                            {sum.balanceDue > 0 && <div className="text-[10px] text-rose-600 font-bold">Due {formatINR(sum.balanceDue)}</div>}
+                          </td>
+                          <td className="p-3 text-[11px] space-y-0.5">
+                            {r.payments.length === 0 ? (
+                              <span className="text-slate-400">No payments logged</span>
+                            ) : (
+                              r.payments.map((p) => (
+                                <div key={p.id} className="font-mono text-slate-700">
+                                  {p.type === 'refund' ? 'Ref' : p.mode}: <strong>{formatINR(p.amount)}</strong> · <span className="text-slate-500">{formatShortDate(p.date)}</span>
+                                </div>
+                              ))
+                            )}
+                          </td>
+                          <td className="p-3 text-right">
+                            {onOpenFolio && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedGuestKey(null);
+                                  onOpenFolio(r);
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-[#141926] text-[#D4AF37] font-bold text-[11px] inline-flex items-center gap-1"
+                              >
+                                <FileText className="w-3 h-3" /> Open Folio
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };
