@@ -43,6 +43,7 @@ export const PmsSettingsView: React.FC<Props> = ({ store, onAction }) => {
   const [timingPol, setTimingPol] = useState(store.settings.defaultTimingPolicy);
   const [cancelPol, setCancelPol] = useState(store.settings.cancellationPolicy);
   const [allowOverbook, setAllowOverbook] = useState(store.settings.allowOverbooking);
+  const [webSyncCutoff, setWebSyncCutoff] = useState(store.settings.webSyncCutoffDate || '2026-12-30');
 
   return (
     <div className="space-y-4">
@@ -182,8 +183,13 @@ export const PmsSettingsView: React.FC<Props> = ({ store, onAction }) => {
           </div>
           <div><label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">Default Timing Policy</label><input value={timingPol} onChange={(e) => setTimingPol(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-lg" /></div>
           <div><label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">Cancellation Policy</label><textarea rows={2} value={cancelPol} onChange={(e) => setCancelPol(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-lg" /></div>
+          <div>
+            <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">Web Sync Cutoff Date (Ignore Older Website Bookings)</label>
+            <input type="date" value={webSyncCutoff} onChange={(e) => setWebSyncCutoff(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono font-bold" />
+            <p className="text-[10px] text-slate-500 mt-1">Only website bookings created/dated on or after this date will be imported by <strong>Sync Web</strong>. Older junk will never come back.</p>
+          </div>
           <label className="flex items-center gap-2 font-bold text-slate-700"><input type="checkbox" checked={allowOverbook} onChange={(e) => setAllowOverbook(e.target.checked)} /> Allow overbooking when assigning rooms</label>
-          <button type="button" onClick={() => onAction('save_settings', { defaultCheckInTime: ciTime, defaultCheckOutTime: coTime, defaultTimingPolicy: timingPol, cancellationPolicy: cancelPol, allowOverbooking: allowOverbook })} className="px-5 py-2.5 rounded-xl bg-[#141926] text-[#D4AF37] font-extrabold uppercase">Save Policies</button>
+          <button type="button" onClick={() => onAction('save_settings', { defaultCheckInTime: ciTime, defaultCheckOutTime: coTime, defaultTimingPolicy: timingPol, cancellationPolicy: cancelPol, allowOverbooking: allowOverbook, webSyncCutoffDate: webSyncCutoff })} className="px-5 py-2.5 rounded-xl bg-[#141926] text-[#D4AF37] font-extrabold uppercase">Save Policies</button>
         </div>
       )}
 

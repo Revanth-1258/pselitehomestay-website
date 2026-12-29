@@ -28,6 +28,7 @@ import {
 interface Props {
   mode: 'cashflow' | 'reports';
   store: PmsStoreData;
+  canDelete?: boolean;
   onAction: (action: string, payload: Record<string, unknown>) => Promise<boolean>;
 }
 
@@ -45,7 +46,7 @@ const REPORT_CATALOG = [
   { id: 'night_audit', cat: 'Operations', name: 'Day Close / Night Audit Report' },
 ];
 
-export const PmsCashFlowReportsView: React.FC<Props> = ({ mode, store, onAction }) => {
+export const PmsCashFlowReportsView: React.FC<Props> = ({ mode, store, canDelete = false, onAction }) => {
   // Cash flow state
   const [cfType, setCfType] = useState<'IN' | 'OUT'>('IN');
   const [cfAmount, setCfAmount] = useState(0);
@@ -294,7 +295,7 @@ export const PmsCashFlowReportsView: React.FC<Props> = ({ mode, store, onAction 
             <thead><tr className="bg-slate-100 text-[10px] uppercase text-slate-600"><th className="p-3">Date</th><th className="p-3">Type</th><th className="p-3">Mode</th><th className="p-3">Person</th><th className="p-3">Description</th><th className="p-3 text-right">Amount</th><th className="p-3 text-right">Del</th></tr></thead>
             <tbody className="divide-y divide-slate-200">
               {store.cashFlow.length === 0 ? <tr><td colSpan={7} className="p-8 text-center text-slate-400">Cash payments &amp; laundry/expenses auto-appear here.</td></tr> : store.cashFlow.map((c) => (
-                <tr key={c.id}><td className="p-3 font-mono">{formatShortDate(c.date)}</td><td className="p-3"><span className={`px-2 py-0.5 rounded text-[10px] font-bold ${c.type === 'IN' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}`}>{c.type}</span></td><td className="p-3 font-bold">{c.mode}</td><td className="p-3 font-semibold">{c.personName}</td><td className="p-3 text-slate-600">{c.description}</td><td className={`p-3 text-right font-mono font-bold ${c.type === 'IN' ? 'text-emerald-700' : 'text-rose-700'}`}>{c.type === 'IN' ? '+' : '-'}{formatINR(c.amount)}</td><td className="p-3 text-right"><button type="button" onClick={() => onAction('delete_cashflow', { id: c.id })} className="text-rose-500"><Trash2 className="w-3.5 h-3.5 inline" /></button></td></tr>
+                <tr key={c.id}><td className="p-3 font-mono">{formatShortDate(c.date)}</td><td className="p-3"><span className={`px-2 py-0.5 rounded text-[10px] font-bold ${c.type === 'IN' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}`}>{c.type}</span></td><td className="p-3 font-bold">{c.mode}</td><td className="p-3 font-semibold">{c.personName}</td><td className="p-3 text-slate-600">{c.description}</td><td className={`p-3 text-right font-mono font-bold ${c.type === 'IN' ? 'text-emerald-700' : 'text-rose-700'}`}>{c.type === 'IN' ? '+' : '-'}{formatINR(c.amount)}</td><td className="p-3 text-right">{canDelete && <button type="button" onClick={() => onAction('delete_cashflow', { id: c.id })} className="text-rose-500"><Trash2 className="w-3.5 h-3.5 inline" /></button>}</td></tr>
               ))}
             </tbody>
           </table>

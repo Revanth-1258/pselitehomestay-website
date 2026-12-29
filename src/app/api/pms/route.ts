@@ -106,6 +106,28 @@ export async function POST(request: Request) {
   const action = str(body.action, 64);
   const p = (body.payload && typeof body.payload === 'object' ? body.payload : {}) as Record<string, unknown>;
   const actor = actorLabel(role);
+  const isAdminOrOwner = role === 'admin' || role === 'owner';
+
+  // Anti-fraud protection: Front-desk (`pms`) sessions can NEVER delete records or alter critical settings.
+  const ADMIN_ONLY_ACTIONS = new Set([
+    'delete_reservation',
+    'remove_folio_item',
+    'delete_expense',
+    'delete_cashflow',
+    'delete_product',
+    'delete_discount',
+    'delete_tpa',
+    'delete_task',
+    'save_room',
+    'save_ota_policies',
+    'save_settings',
+  ]);
+  if (ADMIN_ONLY_ACTIONS.has(action) && !isAdminOrOwner) {
+    return json({ ok: false, error: 'Admin / Owner passkey required for this action.' }, 403);
+  }
+  if (action === 'bulk_cleanup_reservations' && str(p.mode, 32) === 'delete' && !isAdminOrOwner) {
+    return json({ ok: false, error: 'Admin / Owner passkey required to permanently delete bookings.' }, 403);
+  }
 
   try {
     const store = await readPmsStore();
@@ -114,11 +136,12 @@ export async function POST(request: Request) {
     switch (action) {
       case 'sync_website_bookings': {
         const skipPastPending = p.skipPastPending !== false;
-        const count = await importWebsiteBookings(store, actor, { skipPastPending });
+        const { imported, skippedOldOrBlank } = await importWebsiteBookings(store, actor, { skipPastPending });
+        const cutoff = store.settings.webSyncCutoffDate || '2026-12-30';
         message =
-          count > 0
-            ? `Imported ${count} new booking(s) from the website${skipPastPending ? ' (skipped old Pending attempts)' : ''}.`
-            : 'All relevant website bookings are already synced into PMS.';
+          imported > 0
+            ? `Imported ${imported} valid booking(s) from ${cutoff} onwards (${skippedOldOrBlank} old/blank-date skipped).`
+            : `No new valid website bookings on/after ${cutoff} (${skippedOldOrBlank} old/blank-date safely skipped).`;
         break;
       }
 
@@ -1149,6 +1172,10 @@ export async function POST(request: Request) {
           is24HourOps: p.is24HourOps === undefined ? store.settings.is24HourOps : Boolean(p.is24HourOps),
           cancellationPolicy: str(p.cancellationPolicy, 300) || store.settings.cancellationPolicy,
           noShowCutoffTime: str(p.noShowCutoffTime, 10) || store.settings.noShowCutoffTime,
+          webSyncCutoffDate:
+            typeof p.webSyncCutoffDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.webSyncCutoffDate.trim())
+              ? p.webSyncCutoffDate.trim()
+              : store.settings.webSyncCutoffDate,
         };
         appendAudit(store, actor, 'UPDATE_SETTINGS', 'Property Settings', 'Updated operational settings.');
         message = 'Property settings saved.';

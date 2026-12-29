@@ -1270,19 +1270,39 @@ export default function AdminPage() {
               <button
                 type="button"
                 onClick={() => {
+                  const cleanName = vGuestName.trim();
+                  if (!cleanName) {
+                    alert('Please enter Guest Full Name before registering into Live Bookings.');
+                    return;
+                  }
+                  if (!vCheckIn || !vCheckOut) {
+                    alert('Please select valid Check-In and Check-Out dates.');
+                    return;
+                  }
+                  const ciMs = new Date(vCheckIn).getTime();
+                  const coMs = new Date(vCheckOut).getTime();
+                  const calcNights =
+                    Number.isFinite(ciMs) && Number.isFinite(coMs) && coMs > ciMs
+                      ? Math.max(1, Math.round((coMs - ciMs) / 86_400_000))
+                      : 1;
+                  const dupKey = `${cleanName.toLowerCase()}|${vCheckIn.slice(0, 10)}|${vRoomType}`;
+                  const lastReg = sessionStorage.getItem('ps_last_receipt_reg');
+                  if (lastReg === dupKey && !window.confirm(`A receipt for "${cleanName}" on ${vCheckIn.slice(0, 10)} was just registered. Register another duplicate?`)) {
+                    return;
+                  }
                   const genId = `PSE-${Math.floor(1000 + Math.random() * 9000)}`;
                   addBooking({
                     bookingId: genId,
-                    guestName: vGuestName || 'Valued Guest',
-                    guestEmail: 'guest@pselite.com',
-                    guestPhone: vGuestPhone || '919392739715',
+                    guestName: cleanName,
+                    guestEmail: '',
+                    guestPhone: vGuestPhone.trim(),
                     room: {
                       id: 'custom-suite',
                       name: vRoomType,
                       category: 'room',
                       tagline: 'Custom Pilgrim Reservation',
-                      pricePerNight: vAgreedTotal,
-                      originalPrice: vAgreedTotal,
+                      pricePerNight: Math.round(vAgreedTotal / calcNights),
+                      originalPrice: Math.round(vAgreedTotal / calcNights),
                       guests: vAdultsCount + vKidsCount,
                       areaSqFt: 350,
                       bedrooms: 1,
@@ -1296,7 +1316,7 @@ export default function AdminPage() {
                     checkIn: vCheckIn,
                     checkOut: vCheckOut,
                     guestsCount: vAdultsCount + vKidsCount,
-                    nights: 1,
+                    nights: calcNights,
                     needTemplePickup: false,
                     needExtraBed: false,
                     discountAmount: 0,
@@ -1311,7 +1331,8 @@ export default function AdminPage() {
                     paymentPlan: 'ADVANCE',
                     createdAt: new Date().toISOString(),
                   });
-                  alert(`Successfully registered ${vGuestName || 'Guest'} (${genId}) into Live Bookings Table!`);
+                  try { sessionStorage.setItem('ps_last_receipt_reg', dupKey); } catch {}
+                  alert(`Successfully registered ${cleanName} (${genId}) into Live Bookings Table!`);
                 }}
                 className="px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-xs uppercase tracking-wider transition-all shadow-lg flex items-center gap-2"
               >

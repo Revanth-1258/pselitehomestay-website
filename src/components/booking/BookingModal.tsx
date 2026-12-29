@@ -27,8 +27,14 @@ export const BookingModal: React.FC = () => {
   } = useBooking();
 
   const [selectedRoomId, setSelectedRoomId] = useState<string>('');
-  const [checkIn, setCheckIn] = useState('2026-07-17');
-  const [checkOut, setCheckOut] = useState('2026-07-18');
+  const toLocalISO = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const [checkIn, setCheckIn] = useState(() => toLocalISO(new Date()));
+  const [checkOut, setCheckOut] = useState(() => {
+    const tmr = new Date();
+    tmr.setDate(tmr.getDate() + 1);
+    return toLocalISO(tmr);
+  });
   const [guestsCount, setGuestsCount] = useState(2);
 
   // Guest Form
@@ -108,9 +114,10 @@ export const BookingModal: React.FC = () => {
 
   if (!isBookingModalOpen) return null;
 
-  // Calculate pricing
+  // Calculate pricing (India hospitality GST slab: 5% <= ₹7,500/night, 18% > ₹7,500/night)
   const roomCost = dynamicPrice * nights;
-  const gstTaxes = Math.round(roomCost * 0.12); // 12% Luxury Stay Tax
+  const gstRate = dynamicPrice <= 7500 ? 0.05 : 0.18;
+  const gstTaxes = Math.round(roomCost * gstRate);
   const totalAmount = roomCost + gstTaxes;
 
   const getWhatsAppConfirmationUrl = (bookingId: string) => {

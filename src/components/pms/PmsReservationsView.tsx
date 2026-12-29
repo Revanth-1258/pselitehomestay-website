@@ -24,6 +24,7 @@ import {
 interface Props {
   store: PmsStoreData;
   initialTab?: string;
+  canDelete?: boolean;
   onAction: (action: string, payload: Record<string, unknown>) => Promise<boolean>;
   onOpenNew: () => void;
   onOpenFolio: (res: PmsReservation) => void;
@@ -45,6 +46,7 @@ const TABS = [
 export const PmsReservationsView: React.FC<Props> = ({
   store,
   initialTab = 'All',
+  canDelete = false,
   onAction,
   onOpenNew,
   onOpenFolio,
@@ -55,6 +57,7 @@ export const PmsReservationsView: React.FC<Props> = ({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkPayMode, setBulkPayMode] = useState<PaymentMode>('UPI');
   const [assignPick, setAssignPick] = useState<Record<string, { roomId: string; ac: AcPreference }>>({});
+  const [dateDrafts, setDateDrafts] = useState<Record<string, { checkIn: string; checkOut: string }>>({});
   const today = todayISO();
 
   useEffect(() => {
@@ -250,9 +253,11 @@ export const PmsReservationsView: React.FC<Props> = ({
               <button type="button" onClick={() => runBulkCleanup('cancel')} className="px-3 py-1.5 rounded-lg bg-orange-600 text-white font-bold inline-flex items-center gap-1">
                 <Ban className="w-3.5 h-3.5" /> Mark Cancelled
               </button>
-              <button type="button" onClick={() => runBulkCleanup('delete')} className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-bold inline-flex items-center gap-1">
-                <Trash2 className="w-3.5 h-3.5" /> Delete Selected
-              </button>
+              {canDelete && (
+                <button type="button" onClick={() => runBulkCleanup('delete')} className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-bold inline-flex items-center gap-1">
+                  <Trash2 className="w-3.5 h-3.5" /> Delete Selected
+                </button>
+              )}
               <button type="button" onClick={() => setSelectedIds([])} className="px-2 py-1 text-slate-300 hover:text-white">
                 Clear
               </button>
@@ -363,9 +368,52 @@ export const PmsReservationsView: React.FC<Props> = ({
                       <span className="font-semibold text-slate-700">{r.source}</span>
                       <span className={`block text-[9px] font-bold ${r.collectionType === 'OTA Collect' ? 'text-purple-700' : 'text-emerald-700'}`}>{r.collectionType || 'Hotel Collect'}</span>
                     </td>
-                    <td className="p-3 text-[11px]">
-                      <div>{formatDateTimeDisplay(r.checkIn)}</div>
-                      <div className="text-slate-500">{formatDateTimeDisplay(r.checkOut)}</div>
+                    <td className="p-3 text-[11px] min-w-[205px]">
+                      {(() => {
+                        const draft = dateDrafts[r.id];
+                        const ciVal = draft?.checkIn ?? (r.checkIn.includes('T') ? r.checkIn.slice(0, 16) : `${r.checkIn.slice(0, 10)}T12:00`);
+                        const coVal = draft?.checkOut ?? (r.checkOut.includes('T') ? r.checkOut.slice(0, 16) : `${r.checkOut.slice(0, 10)}T11:00`);
+                        const isDirty = Boolean(draft && (draft.checkIn !== r.checkIn.slice(0, 16) || draft.checkOut !== r.checkOut.slice(0, 16)));
+                        return (
+                          <div className="space-y-1">
+                            <input
+                              type="datetime-local"
+                              value={ciVal}
+                              onChange={(e) => setDateDrafts((p) => ({ ...p, [r.id]: { checkIn: e.target.value, checkOut: coVal } }))}
+                              className="w-full px-1.5 py-0.5 rounded border border-slate-200 bg-white font-mono text-[10px] focus:border-[#B8860B] focus:outline-none"
+                              title="Edit Check-In date & time"
+                            />
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="datetime-local"
+                                value={coVal}
+                                onChange={(e) => setDateDrafts((p) => ({ ...p, [r.id]: { checkIn: ciVal, checkOut: e.target.value } }))}
+                                className="flex-1 min-w-0 px-1.5 py-0.5 rounded border border-slate-200 bg-white font-mono text-[10px] focus:border-[#B8860B] focus:outline-none"
+                                title="Edit Check-Out date & time"
+                              />
+                              {isDirty && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const ok = await onAction('update_reservation', { id: r.id, checkIn: ciVal, checkOut: coVal });
+                                    if (ok) {
+                                      setDateDrafts((prev) => {
+                                        const copy = { ...prev };
+                                        delete copy[r.id];
+                                        return copy;
+                                      });
+                                    }
+                                  }}
+                                  className="px-2 py-0.5 rounded bg-emerald-600 text-white font-bold text-[10px] shrink-0"
+                                >
+                                  Save
+                                </button>
+                              )}
+                            </div>
+                            <span className="sr-only">{formatDateTimeDisplay(r.checkIn)}</span>
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="p-3">
                       <select
@@ -405,18 +453,20 @@ export const PmsReservationsView: React.FC<Props> = ({
                         >
                           <FileText className="w-3 h-3" /> Folio
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (window.confirm(`Delete ${r.folioNo} (${r.guest.name})?`)) {
-                              onAction('delete_reservation', { id: r.id });
-                            }
-                          }}
-                          className="p-1.5 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200"
-                          title="Delete booking"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (window.confirm(`Delete ${r.folioNo} (${r.guest.name})?`)) {
+                                onAction('delete_reservation', { id: r.id });
+                              }
+                            }}
+                            className="p-1.5 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200"
+                            title="Delete booking"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

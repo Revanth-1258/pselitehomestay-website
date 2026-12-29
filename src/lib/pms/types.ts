@@ -431,6 +431,7 @@ export interface PmsSettings {
   noShowCutoffTime: string;
   lastAuditAt: string | null;
   lastBusinessDate: string | null;
+  webSyncCutoffDate?: string; // Only import website bookings on/after YYYY-MM-DD
   otaPolicies?: OtaPayoutPolicy[];
 }
 
@@ -548,6 +549,7 @@ export const DEFAULT_SETTINGS: PmsSettings = {
   noShowCutoffTime: '22:00',
   lastAuditAt: null,
   lastBusinessDate: null,
+  webSyncCutoffDate: '2026-12-30',
   otaPolicies: DEFAULT_OTA_POLICIES.map((p) => ({ ...p })),
 };
 

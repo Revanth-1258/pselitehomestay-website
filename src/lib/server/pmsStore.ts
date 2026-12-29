@@ -165,34 +165,57 @@ function mapCategory(roomId: string | undefined, roomName: string | undefined): 
   return 'standard-room';
 }
 
-/** Pulls any new bookings from the public website store (`ps_elite_store`) into PMS reservations.
- *  Options: `skipPastPending` avoids dumping old abandoned Pending website tries into active queues. */
+/** Pulls ONLY new, valid website bookings created/dated on or after `settings.webSyncCutoffDate`.
+ *  Never invents today's date for blank check-in/out records and never re-imports old junk. */
 export async function importWebsiteBookings(
   store: PmsStoreData,
   actor: string,
   options: { skipPastPending?: boolean } = { skipPastPending: true }
-): Promise<number> {
+): Promise<{ imported: number; skippedOldOrBlank: number }> {
   const webStore = await readWebsiteStore();
   const today = todayISO();
+  const cutoff = store.settings.webSyncCutoffDate || '2026-12-30';
   let imported = 0;
+  let skippedOldOrBlank = 0;
 
   for (const raw of webStore.bookings) {
     const bId = typeof raw.bookingId === 'string' ? raw.bookingId : '';
     if (!bId) continue;
     if (store.reservations.some((r) => r.sourceBookingId === bId)) continue;
 
+    // Require real checkIn date — NEVER silently replace blank dates with todayISO()!
+    const rawCi = typeof raw.checkIn === 'string' ? raw.checkIn.trim() : '';
+    if (!/^\d{4}-\d{2}-\d{2}/.test(rawCi)) {
+      skippedOldOrBlank++;
+      continue;
+    }
+
+    // Ignore historical website bookings created & checking-in before the cutoff date!
+    const ciDate = datePart(rawCi);
+    const createdDate = typeof raw.createdAt === 'string' && /^\d{4}-\d{2}-\d{2}/.test(raw.createdAt)
+      ? datePart(raw.createdAt)
+      : ciDate;
+    if (createdDate < cutoff && ciDate < cutoff) {
+      skippedOldOrBlank++;
+      continue;
+    }
+
     const roomObj = (raw.room && typeof raw.room === 'object' ? raw.room : {}) as Record<string, unknown>;
     const roomName = String(roomObj.name || '');
     const categoryId = mapCategory(String(roomObj.id || ''), roomName);
-    const rawCi = typeof raw.checkIn === 'string' && raw.checkIn ? raw.checkIn : todayISO();
-    const rawCo = typeof raw.checkOut === 'string' && raw.checkOut ? raw.checkOut : addDaysISO(datePart(rawCi), 1);
-    const checkIn = rawCi.includes('T') ? rawCi.slice(0, 16) : `${rawCi.slice(0, 10)}T${store.settings.defaultCheckInTime}`;
-    const checkOut = rawCo.includes('T') ? rawCo.slice(0, 16) : `${rawCo.slice(0, 10)}T${store.settings.defaultCheckOutTime}`;
+    const rawCo = typeof raw.checkOut === 'string' && /^\d{4}-\d{2}-\d{2}/.test(raw.checkOut.trim())
+      ? raw.checkOut.trim()
+      : addDaysISO(ciDate, 1);
+    const checkIn = rawCi.includes('T') ? rawCi.slice(0, 16) : `${ciDate}T${store.settings.defaultCheckInTime}`;
+    const checkOut = rawCo.includes('T') ? rawCo.slice(0, 16) : `${datePart(rawCo)}T${store.settings.defaultCheckOutTime}`;
     const isPastStay = datePart(checkOut) < today;
     const rawStatus = String(raw.status || 'Pending');
 
     // Skip abandoned past Pending website attempts when requested so they don't clutter active desk queues.
-    if (options.skipPastPending && isPastStay && rawStatus === 'Pending') continue;
+    if (options.skipPastPending && isPastStay && rawStatus === 'Pending') {
+      skippedOldOrBlank++;
+      continue;
+    }
 
     const nights = Number(raw.nights) > 0 ? Number(raw.nights) : diffNights(checkIn, checkOut);
     const totalAmount = Number(raw.totalAmount) || 0;
@@ -290,9 +313,9 @@ export async function importWebsiteBookings(
   }
 
   if (imported > 0) {
-    appendAudit(store, actor, 'SYNC_WEBSITE', 'Reservations', `Imported ${imported} booking(s) from website.`);
+    appendAudit(store, actor, 'SYNC_WEBSITE', 'Reservations', `Imported ${imported} booking(s) from website (skipped ${skippedOldOrBlank} old/blank-date records).`);
   }
-  return imported;
+  return { imported, skippedOldOrBlank };
 }
 
 /** Pushes calculated 30-day availability & rate overrides from PMS back to the public website store. */

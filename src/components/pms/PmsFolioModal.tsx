@@ -38,12 +38,13 @@ import {
 interface Props {
   store: PmsStoreData;
   reservation: PmsReservation;
+  canDelete?: boolean;
   onClose: () => void;
   onAction: (action: string, payload: Record<string, unknown>) => Promise<boolean>;
   onEdit: (res: PmsReservation) => void;
 }
 
-export const PmsFolioModal: React.FC<Props> = ({ store, reservation, onClose, onAction, onEdit }) => {
+export const PmsFolioModal: React.FC<Props> = ({ store, reservation, canDelete = false, onClose, onAction, onEdit }) => {
   const [tab, setTab] = useState<'ledger' | 'payments' | 'room' | 'comments'>('ledger');
   const room = reservation.roomId ? store.rooms.find((r) => r.id === reservation.roomId) : undefined;
   const cat = getCategoryMeta(reservation.categoryId);
@@ -283,14 +284,16 @@ export const PmsFolioModal: React.FC<Props> = ({ store, reservation, onClose, on
                         <td className="p-3 text-right font-mono text-emerald-700">{fi.discount > 0 ? `-${formatINR(fi.discount)}` : '—'}</td>
                         <td className="p-3 text-right font-mono">{fi.taxRate}%</td>
                         <td className="p-3 text-right">
-                          <button
-                            type="button"
-                            onClick={() => onAction('remove_folio_item', { reservationId: reservation.id, itemId: fi.id })}
-                            className="text-rose-500 hover:text-rose-700"
-                            title="Remove line item"
-                          >
-                            <Trash2 className="w-3.5 h-3.5 inline" />
-                          </button>
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={() => onAction('remove_folio_item', { reservationId: reservation.id, itemId: fi.id })}
+                              className="text-rose-500 hover:text-rose-700"
+                              title="Remove line item"
+                            >
+                              <Trash2 className="w-3.5 h-3.5 inline" />
+                            </button>
+                          )}
                         </td>
                       </tr>
                     ))}

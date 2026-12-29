@@ -14,12 +14,13 @@ import { exportToCsv, formatINR, formatShortDate, todayISO } from '@/lib/pms/hel
 
 interface Props {
   store: PmsStoreData;
+  canDelete?: boolean;
   onAction: (action: string, payload: Record<string, unknown>) => Promise<boolean>;
 }
 
 const LAUNDRY_STATUSES: LaundryStatus[] = ['Pending', 'Sent to Laundry', 'Ready', 'Delivered'];
 
-export const PmsExpensesView: React.FC<Props> = ({ store, onAction }) => {
+export const PmsExpensesView: React.FC<Props> = ({ store, canDelete = false, onAction }) => {
   const [filterCat, setFilterCat] = useState<'ALL' | ExpenseCategory>('ALL');
   const [dateFilter, setDateFilter] = useState('');
 
@@ -267,9 +268,11 @@ export const PmsExpensesView: React.FC<Props> = ({ store, onAction }) => {
                     </td>
                     <td className="p-3 text-right font-mono font-bold text-slate-900">{formatINR(e.amount)}</td>
                     <td className="p-3 text-right">
-                      <button type="button" onClick={() => onAction('delete_expense', { id: e.id })} className="text-rose-500 hover:text-rose-700">
-                        <Trash2 className="w-3.5 h-3.5 inline" />
-                      </button>
+                      {canDelete && (
+                        <button type="button" onClick={() => onAction('delete_expense', { id: e.id })} className="text-rose-500 hover:text-rose-700">
+                          <Trash2 className="w-3.5 h-3.5 inline" />
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))

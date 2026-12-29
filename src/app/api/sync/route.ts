@@ -16,7 +16,8 @@ type Status = (typeof STATUSES)[number];
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : Number(v) || 0);
-const isoDate = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '');
+const isoDate = (v: unknown) =>
+  typeof v === 'string' && /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(v.trim()) ? v.trim() : '';
 
 function sanitizeBooking(raw: unknown, isAdmin: boolean): Record<string, unknown> | null {
   if (!raw || typeof raw !== 'object') return null;
