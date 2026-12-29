@@ -50,7 +50,7 @@ export async function fetchPrivateData<B = unknown>(): Promise<{ inventory: Inve
   return null;
 }
 
-export type PortalRole = 'admin' | 'owner';
+export type PortalRole = 'admin' | 'owner' | 'pms';
 
 export async function portalLogin(role: PortalRole, passkey: string): Promise<{ ok: boolean; error?: string }> {
   try {

@@ -389,7 +389,13 @@ export default function AdminPage() {
             </button>
           </form>
 
-          <div className="mt-5 pt-5 border-t border-white/10">
+          <div className="mt-5 pt-5 border-t border-white/10 space-y-2.5">
+            <Link
+              href="/admin/pms"
+              className="w-full py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-colors"
+            >
+              <span>🏨 Go to PMS Front Desk Login →</span>
+            </Link>
             <button
               type="button"
               onClick={() => setIsResetModalOpen(true)}
@@ -424,6 +430,12 @@ export default function AdminPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
+            <Link
+              href="/admin/pms"
+              className="px-5 py-2.5 rounded-xl bg-[#141926] hover:bg-slate-800 border border-[#D4AF37]/60 text-[#D4AF37] text-xs uppercase tracking-wider font-extrabold flex items-center gap-2 shadow-lg transition-all"
+            >
+              <span>🏨 Open PMS Front Desk →</span>
+            </Link>
             <button
               type="button"
               onClick={() => setIsResetModalOpen(true)}
@@ -1344,7 +1356,7 @@ export default function AdminPage() {
                         <div class="receipt-box">
                           <div class="header">
                             <h1>PS ELITE HOMESTAYS</h1>
-                            <p>Srinivasa Mangapuram Road, Tirupati, Andhra Pradesh - 517505</p>
+                            <p>STV Nagar, Air Bypass Road, Behind Jewelnidhi, Tirupati - 517501, Andhra Pradesh</p>
                             <p>Phone / WhatsApp: +91 93927 39715 | Domain: pselitehomestays.com</p>
                             <div class="badge">Official Stay Receipt</div>
                           </div>
@@ -1405,7 +1417,7 @@ export default function AdminPage() {
                   GST Tax Invoice Generator
                 </h2>
                 <p className="text-xs text-blue-200 mt-0.5">
-                  Accommodation Services · 12% GST (6% CGST + 6% SGST) for tariffs ₹1,001–₹7,500/night
+                  Accommodation Services · 5% GST (2.5% CGST + 2.5% SGST) for tariffs ≤ ₹7,500/night
                 </p>
               </div>
             </div>
@@ -1789,7 +1801,7 @@ export default function AdminPage() {
   <div class="address-strip">
     <div class="address-left">
       <h3>PS ELITE HOMESTAY</h3>
-      <p>19-4-8/D/9A, STV Nagar, Air Bypass Road, Near PLR Convention Hall,<br>Behind Jawalnidhi, Tirupati - 517501, Andhra Pradesh</p>
+      <p>19-4-9/D/9A, STV Nagar, Air Bypass Road,<br>Behind Jewelnidhi, Tirupati - 517501, Andhra Pradesh</p>
     </div>
     <div class="address-right">
       <p><strong>GSTIN: 37ASOPP1099G1Z7</strong></p>

@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import {
   authConfigured,
   authConfigProblem,
+  pmsAuthProblem,
   createSessionValue,
   passkeyMatches,
   SESSION_COOKIE,
@@ -25,7 +26,17 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false }, { status: 400 });
   }
 
-  const role = body.role === 'admin' || body.role === 'owner' ? (body.role as Role) : null;
+  const role =
+    body.role === 'admin' || body.role === 'owner' || body.role === 'pms'
+      ? (body.role as Role)
+      : null;
+
+  if (role === 'pms') {
+    const pmsProblem = pmsAuthProblem();
+    if (pmsProblem) {
+      return NextResponse.json({ ok: false, error: `Login is disabled: ${pmsProblem}` }, { status: 503 });
+    }
+  }
   const passkey = typeof body.passkey === 'string' ? body.passkey.slice(0, 200) : '';
 
   // Small fixed delay on every attempt slows down passkey guessing.

@@ -2,15 +2,7 @@ import type { Metadata } from 'next';
 import { Inter, Outfit } from 'next/font/google';
 import './globals.css';
 import { BookingProvider } from '@/context/BookingContext';
-import { CustomCursor } from '@/components/ui/CustomCursor';
-import { Navbar } from '@/components/layout/Navbar';
-import { Footer } from '@/components/layout/Footer';
-import { BookingModal } from '@/components/booking/BookingModal';
-import { RoomDetailModal } from '@/components/booking/RoomDetailModal';
-import { BookingInvoiceModal } from '@/components/booking/BookingInvoiceModal';
-import { DevotionalAudioPlayer } from '@/components/ui/DevotionalAudioPlayer';
-import { FloatingContactBar } from '@/components/layout/FloatingContactBar';
-import { BookDirectPopup } from '@/components/ui/BookDirectPopup';
+import { SiteShell } from '@/components/layout/SiteShell';
 import { Analytics } from '@/components/layout/Analytics';
 
 const inter = Inter({
@@ -157,24 +149,7 @@ export default function RootLayout({
       </head>
       <body className="bg-[#111111] text-white min-h-screen flex flex-col selection:bg-[#B8860B] selection:text-black">
         <BookingProvider>
-          <CustomCursor />
-          <a
-            href="#main"
-            className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100000] focus:rounded-lg focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-black"
-          >
-            Skip to main content
-          </a>
-          <Navbar />
-          <main id="main" className="flex-grow">{children}</main>
-          <Footer />
-
-          {/* Interactive Global Modals & Audio Concierge */}
-          <RoomDetailModal />
-          <BookingModal />
-          <BookingInvoiceModal />
-          <DevotionalAudioPlayer />
-          <FloatingContactBar />
-          <BookDirectPopup />
+          <SiteShell>{children}</SiteShell>
         </BookingProvider>
         <Analytics />
       </body>

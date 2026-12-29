@@ -52,7 +52,7 @@ function normalize(raw: unknown): StoreData | null {
   return { inventory, bookings, updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : new Date().toISOString() };
 }
 
-async function firestore() {
+export async function getFirestore() {
   const admin = (await import('firebase-admin')).default;
   if (!admin.apps.length) {
     admin.initializeApp({
@@ -64,6 +64,10 @@ async function firestore() {
     });
   }
   return admin.firestore();
+}
+
+async function firestore() {
+  return getFirestore();
 }
 
 async function readBackend(backend: Backend): Promise<StoreData | null> {
