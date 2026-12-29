@@ -133,15 +133,29 @@ export const PmsCalendarView: React.FC<Props> = ({
     [store.rooms]
   );
 
-  const unallocated = useMemo(
+  const upcomingUnallocated = useMemo(
     () =>
       store.reservations.filter(
         (r) =>
           !r.roomId &&
           r.status !== 'Cancelled' &&
           r.status !== 'No Show' &&
-          r.status !== 'Checked Out'
+          r.status !== 'Checked Out' &&
+          datePart(r.checkOut) >= todayISO()
       ),
+    [store.reservations]
+  );
+
+  const pastUnallocatedCount = useMemo(
+    () =>
+      store.reservations.filter(
+        (r) =>
+          !r.roomId &&
+          r.status !== 'Cancelled' &&
+          r.status !== 'No Show' &&
+          r.status !== 'Checked Out' &&
+          datePart(r.checkOut) < todayISO()
+      ).length,
     [store.reservations]
   );
 
@@ -331,22 +345,50 @@ export const PmsCalendarView: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Unallocated Banner */}
-      {unallocated.length > 0 && (
-        <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center gap-2 text-xs">
-          <span className="font-extrabold text-[#B8860B] uppercase tracking-wider">
-            Unallocated ({unallocated.length}):
-          </span>
-          {unallocated.map((res) => (
-            <button
-              key={res.id}
-              type="button"
-              onClick={() => onOpenFolio(res)}
-              className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 font-bold text-slate-800 hover:bg-amber-100"
-            >
-              {res.guest.name} · {getCategoryMeta(res.categoryId).shortName} ({res.folioNo})
-            </button>
-          ))}
+      {/* Compact Unallocated Strip (NEVER dumps 180 pills over the calendar!) */}
+      {(upcomingUnallocated.length > 0 || pastUnallocatedCount > 0) && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-extrabold text-[#B8860B] uppercase tracking-wider">
+              Unallocated:
+            </span>
+            {upcomingUnallocated.length > 0 ? (
+              <>
+                <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 font-bold text-[11px]">
+                  {upcomingUnallocated.length} Upcoming / Today
+                </span>
+                {upcomingUnallocated.slice(0, 4).map((res) => (
+                  <button
+                    key={res.id}
+                    type="button"
+                    onClick={() => onOpenFolio(res)}
+                    className="px-2.5 py-0.5 rounded-lg bg-white border border-amber-300 font-bold text-slate-800 hover:bg-amber-100 text-[11px]"
+                  >
+                    {res.guest.name} · {getCategoryMeta(res.categoryId).shortName} ({res.folioNo})
+                  </button>
+                ))}
+                {upcomingUnallocated.length > 4 && (
+                  <span className="text-[11px] text-slate-600 font-semibold">
+                    +{upcomingUnallocated.length - 4} more
+                  </span>
+                )}
+              </>
+            ) : (
+              <span className="text-emerald-700 font-bold text-[11px]">0 upcoming unallocated</span>
+            )}
+            {pastUnallocatedCount > 0 && (
+              <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 font-bold text-[10px]">
+                {pastUnallocatedCount} old past-dated hidden
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onSwitchToList}
+            className="px-3 py-1 rounded-lg bg-[#141926] text-[#D4AF37] font-extrabold text-[11px] hover:bg-slate-800 shrink-0"
+          >
+            Review, Assign &amp; Clean Up →
+          </button>
         </div>
       )}
 

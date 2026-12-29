@@ -165,9 +165,15 @@ function mapCategory(roomId: string | undefined, roomName: string | undefined): 
   return 'standard-room';
 }
 
-/** Pulls any new bookings from the public website store (`ps_elite_store`) into PMS reservations. */
-export async function importWebsiteBookings(store: PmsStoreData, actor: string): Promise<number> {
+/** Pulls any new bookings from the public website store (`ps_elite_store`) into PMS reservations.
+ *  Options: `skipPastPending` avoids dumping old abandoned Pending website tries into active queues. */
+export async function importWebsiteBookings(
+  store: PmsStoreData,
+  actor: string,
+  options: { skipPastPending?: boolean } = { skipPastPending: true }
+): Promise<number> {
   const webStore = await readWebsiteStore();
+  const today = todayISO();
   let imported = 0;
 
   for (const raw of webStore.bookings) {
@@ -176,11 +182,18 @@ export async function importWebsiteBookings(store: PmsStoreData, actor: string):
     if (store.reservations.some((r) => r.sourceBookingId === bId)) continue;
 
     const roomObj = (raw.room && typeof raw.room === 'object' ? raw.room : {}) as Record<string, unknown>;
-    const categoryId = mapCategory(String(roomObj.id || ''), String(roomObj.name || ''));
+    const roomName = String(roomObj.name || '');
+    const categoryId = mapCategory(String(roomObj.id || ''), roomName);
     const rawCi = typeof raw.checkIn === 'string' && raw.checkIn ? raw.checkIn : todayISO();
     const rawCo = typeof raw.checkOut === 'string' && raw.checkOut ? raw.checkOut : addDaysISO(datePart(rawCi), 1);
     const checkIn = rawCi.includes('T') ? rawCi.slice(0, 16) : `${rawCi.slice(0, 10)}T${store.settings.defaultCheckInTime}`;
     const checkOut = rawCo.includes('T') ? rawCo.slice(0, 16) : `${rawCo.slice(0, 10)}T${store.settings.defaultCheckOutTime}`;
+    const isPastStay = datePart(checkOut) < today;
+    const rawStatus = String(raw.status || 'Pending');
+
+    // Skip abandoned past Pending website attempts when requested so they don't clutter active desk queues.
+    if (options.skipPastPending && isPastStay && rawStatus === 'Pending') continue;
+
     const nights = Number(raw.nights) > 0 ? Number(raw.nights) : diffNights(checkIn, checkOut);
     const totalAmount = Number(raw.totalAmount) || 0;
     const ratePerNight =
@@ -191,15 +204,15 @@ export async function importWebsiteBookings(store: PmsStoreData, actor: string):
           : 1699;
     const discountAmount = Math.max(0, Number(raw.discountAmount) || 0);
     const advancePaid = Math.max(0, Number(raw.advancePaid) || 0);
-    const rawStatus = String(raw.status || 'Pending');
     const status: PmsReservation['status'] =
       rawStatus === 'Checked In'
-        ? 'In House'
+        ? isPastStay ? 'Checked Out' : 'In House'
         : rawStatus === 'Cancelled'
           ? 'Cancelled'
           : rawStatus === 'Confirmed'
-            ? 'Arrival'
+            ? isPastStay ? 'Checked Out' : 'Arrival'
             : 'Pending';
+    const acPreference: PmsReservation['acPreference'] = roomName.toLowerCase().includes('non-ac') ? 'Non-AC' : 'AC';
 
     const folioNo = `FOL-${store.nextFolioSeq++}`;
     const res: PmsReservation = {
@@ -208,6 +221,8 @@ export async function importWebsiteBookings(store: PmsStoreData, actor: string):
       sourceBookingId: bId,
       bookingType: 'Individual',
       source: String(raw.paymentMethod || '').toLowerCase().includes('custom') ? 'Walk-In' : 'Direct Website',
+      collectionType: 'Hotel Collect',
+      acPreference,
       marketSegment: 'Pilgrimage',
       status,
       roomId: null,

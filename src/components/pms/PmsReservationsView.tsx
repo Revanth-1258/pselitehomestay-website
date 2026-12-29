@@ -1,8 +1,14 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
-import { Search, Download, Plus, MessageCircle, FileText } from 'lucide-react';
-import { BOOKING_SOURCES, type PmsReservation, type PmsStoreData } from '@/lib/pms/types';
+import React, { useMemo, useState, useEffect } from 'react';
+import { Search, Download, Plus, MessageCircle, FileText, Trash2, CheckCircle2, Ban, Sparkles } from 'lucide-react';
+import {
+  BOOKING_SOURCES,
+  type AcPreference,
+  type PaymentMode,
+  type PmsReservation,
+  type PmsStoreData,
+} from '@/lib/pms/types';
 import {
   buildWhatsAppLink,
   computeFolioSummary,
@@ -11,11 +17,13 @@ import {
   formatDateTimeDisplay,
   formatINR,
   getCategoryMeta,
+  isRoomFree,
   todayISO,
 } from '@/lib/pms/helpers';
 
 interface Props {
   store: PmsStoreData;
+  initialTab?: string;
   onAction: (action: string, payload: Record<string, unknown>) => Promise<boolean>;
   onOpenNew: () => void;
   onOpenFolio: (res: PmsReservation) => void;
@@ -23,6 +31,8 @@ interface Props {
 
 const TABS = [
   'All',
+  'Upcoming Unallocated',
+  'Past Unallocated',
   'Arrival',
   'In House',
   'Due Checkout',
@@ -32,15 +42,43 @@ const TABS = [
   'Cancelled',
 ] as const;
 
-export const PmsReservationsView: React.FC<Props> = ({ store, onAction, onOpenNew, onOpenFolio }) => {
-  const [tab, setTab] = useState<(typeof TABS)[number]>('All');
+export const PmsReservationsView: React.FC<Props> = ({
+  store,
+  initialTab = 'All',
+  onAction,
+  onOpenNew,
+  onOpenFolio,
+}) => {
+  const [tab, setTab] = useState<string>(initialTab);
   const [search, setSearch] = useState('');
   const [sourceFilter, setSourceFilter] = useState('ALL');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkPayMode, setBulkPayMode] = useState<PaymentMode>('UPI');
+  const [assignPick, setAssignPick] = useState<Record<string, { roomId: string; ac: AcPreference }>>({});
   const today = todayISO();
+
+  useEffect(() => {
+    if (initialTab) setTab(initialTab);
+  }, [initialTab]);
+
+  const counts = useMemo(() => {
+    const isUnallocActive = (r: PmsReservation) =>
+      !r.roomId && r.status !== 'Cancelled' && r.status !== 'No Show' && r.status !== 'Checked Out';
+    return {
+      upcomingUnalloc: store.reservations.filter((r) => isUnallocActive(r) && datePart(r.checkOut) >= today).length,
+      pastUnalloc: store.reservations.filter((r) => isUnallocActive(r) && datePart(r.checkOut) < today).length,
+    };
+  }, [store.reservations, today]);
 
   const filtered = useMemo(() => {
     return store.reservations.filter((r) => {
-      if (tab === 'Due Checkout') {
+      if (tab === 'Upcoming Unallocated') {
+        if (r.roomId || r.status === 'Cancelled' || r.status === 'No Show' || r.status === 'Checked Out') return false;
+        if (datePart(r.checkOut) < today) return false;
+      } else if (tab === 'Past Unallocated') {
+        if (r.roomId || r.status === 'Cancelled' || r.status === 'No Show' || r.status === 'Checked Out') return false;
+        if (datePart(r.checkOut) >= today) return false;
+      } else if (tab === 'Due Checkout') {
         if (!(r.status === 'In House' && datePart(r.checkOut) <= today)) return false;
       } else if (tab !== 'All' && r.status !== tab) {
         return false;
@@ -52,8 +90,9 @@ export const PmsReservationsView: React.FC<Props> = ({ store, onAction, onOpenNe
         if (
           !r.guest.name.toLowerCase().includes(q) &&
           !r.folioNo.toLowerCase().includes(q) &&
-          !r.guest.phone.toLowerCase().includes(q) &&
-          !rm.toLowerCase().includes(q)
+          !(r.guest.phone || '').toLowerCase().includes(q) &&
+          !rm.toLowerCase().includes(q) &&
+          !(r.sourceBookingId || '').toLowerCase().includes(q)
         ) {
           return false;
         }
@@ -62,27 +101,56 @@ export const PmsReservationsView: React.FC<Props> = ({ store, onAction, onOpenNe
     });
   }, [store.reservations, store.rooms, tab, sourceFilter, search, today]);
 
+  const activeRooms = useMemo(() => store.rooms.filter((r) => r.active && !r.isPseudo), [store.rooms]);
+
+  const allVisibleSelected = filtered.length > 0 && filtered.every((r) => selectedIds.includes(r.id));
+  const toggleSelectAll = () => {
+    if (allVisibleSelected) setSelectedIds([]);
+    else setSelectedIds(filtered.map((r) => r.id));
+  };
+  const toggleSelectOne = (id: string) =>
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+
+  const runBulkCleanup = async (mode: 'checkout' | 'checkout_paid' | 'cancel' | 'delete') => {
+    if (selectedIds.length === 0) return;
+    const msg =
+      mode === 'delete'
+        ? `Permanently DELETE ${selectedIds.length} selected reservation(s)? (Use for Test/Duplicate bookings.)`
+        : mode === 'checkout_paid'
+          ? `Mark ${selectedIds.length} selected reservation(s) as Checked Out & PAID (${bulkPayMode})?`
+          : mode === 'checkout'
+            ? `Mark ${selectedIds.length} selected reservation(s) as Checked Out?`
+            : `Mark ${selectedIds.length} selected reservation(s) as Cancelled?`;
+    if (!window.confirm(msg)) return;
+    const ok = await onAction('bulk_cleanup_reservations', {
+      ids: selectedIds,
+      mode,
+      paymentMode: bulkPayMode,
+    });
+    if (ok) setSelectedIds([]);
+  };
+
+  const quickSelectTestDuplicates = () => {
+    const seen = new Set<string>();
+    const dupOrTestIds: string[] = [];
+    for (const r of filtered) {
+      const nameLow = r.guest.name.toLowerCase().trim();
+      const key = `${nameLow}|${datePart(r.checkIn)}|${r.categoryId}`;
+      const isJunk = nameLow.includes('test') || nameLow === 'valued guest' || nameLow === 'guest';
+      if (isJunk || seen.has(key)) dupOrTestIds.push(r.id);
+      else seen.add(key);
+    }
+    setSelectedIds(dupOrTestIds);
+  };
+
   const handleExport = () => {
     exportToCsv(
       `ps-elite-reservations-${today}.csv`,
-      ['Folio', 'Status', 'Guest', 'Phone', 'Source', 'Room', 'Type', 'Check-In', 'Check-Out', 'Total', 'Paid', 'Balance'],
+      ['Folio', 'Status', 'Guest', 'Phone', 'Source', 'Room', 'AC', 'Type', 'Check-In', 'Check-Out', 'Total', 'Paid', 'Balance'],
       filtered.map((r) => {
         const rm = r.roomId ? store.rooms.find((x) => x.id === r.roomId)?.number || 'Unallocated' : 'Unallocated';
         const s = computeFolioSummary(r);
-        return [
-          r.folioNo,
-          r.status,
-          r.guest.name,
-          r.guest.phone,
-          r.source,
-          rm,
-          getCategoryMeta(r.categoryId).name,
-          r.checkIn,
-          r.checkOut,
-          s.grandTotal,
-          s.netPaid,
-          s.balanceDue,
-        ];
+        return [r.folioNo, r.status, r.guest.name, r.guest.phone, r.source, rm, r.acPreference || 'AC', getCategoryMeta(r.categoryId).name, r.checkIn, r.checkOut, s.grandTotal, s.netPaid, s.balanceDue];
       })
     );
   };
@@ -92,25 +160,40 @@ export const PmsReservationsView: React.FC<Props> = ({ store, onAction, onOpenNe
       <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-1.5">
-            {TABS.map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setTab(t)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                  tab === t
-                    ? 'bg-[#141926] text-[#D4AF37]'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                {t}
-              </button>
-            ))}
+            {TABS.map((t) => {
+              const badge =
+                t === 'Upcoming Unallocated' && counts.upcomingUnalloc > 0
+                  ? ` (${counts.upcomingUnalloc})`
+                  : t === 'Past Unallocated' && counts.pastUnalloc > 0
+                    ? ` (${counts.pastUnalloc})`
+                    : '';
+              return (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => {
+                    setTab(t);
+                    setSelectedIds([]);
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                    tab === t
+                      ? 'bg-[#141926] text-[#D4AF37]'
+                      : t === 'Past Unallocated' && counts.pastUnalloc > 0
+                        ? 'bg-amber-100 text-amber-900 hover:bg-amber-200'
+                        : t === 'Upcoming Unallocated' && counts.upcomingUnalloc > 0
+                          ? 'bg-blue-100 text-blue-900 hover:bg-blue-200'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {t}{badge}
+                </button>
+              );
+            })}
           </div>
 
           <div className="flex items-center gap-2">
             <button type="button" onClick={handleExport} className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold inline-flex items-center gap-1">
-              <Download className="w-3.5 h-3.5" /> Export CSV
+              <Download className="w-3.5 h-3.5" /> CSV
             </button>
             <button type="button" onClick={onOpenNew} className="px-4 py-1.5 rounded-lg bg-gradient-to-r from-[#D4AF37] to-[#B8860B] text-black text-xs font-extrabold inline-flex items-center gap-1">
               <Plus className="w-3.5 h-3.5" /> New Booking
@@ -118,7 +201,7 @@ export const PmsReservationsView: React.FC<Props> = ({ store, onAction, onOpenNe
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="relative flex-1 min-w-[200px] max-w-sm">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
@@ -132,16 +215,75 @@ export const PmsReservationsView: React.FC<Props> = ({ store, onAction, onOpenNe
             <option value="ALL">All Sources / OTAs</option>
             {BOOKING_SOURCES.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
+          {(tab === 'Past Unallocated' || tab === 'Upcoming Unallocated' || filtered.length > 0) && (
+            <button
+              type="button"
+              onClick={quickSelectTestDuplicates}
+              className="px-3 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold inline-flex items-center gap-1 hover:bg-rose-100"
+              title="Auto-selects Test Guest, Valued Guest & duplicate same-day attempts"
+            >
+              <Sparkles className="w-3.5 h-3.5" /> Select Test / Duplicates
+            </button>
+          )}
         </div>
+
+        {/* Bulk Cleanup Action Bar (Appears whenever rows are checked) */}
+        {selectedIds.length > 0 && (
+          <div className="p-3 rounded-xl bg-[#141926] text-white flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-extrabold text-[#D4AF37]">
+              {selectedIds.length} selected
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => runBulkCleanup('checkout')} className="px-3 py-1.5 rounded-lg bg-amber-500 text-black font-bold inline-flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5" /> Mark Checked Out
+              </button>
+              <div className="inline-flex items-center gap-1 bg-white/10 rounded-lg p-0.5">
+                <select value={bulkPayMode} onChange={(e) => setBulkPayMode(e.target.value as PaymentMode)} className="bg-transparent text-white text-[11px] font-bold px-2 py-1 focus:outline-none">
+                  <option value="UPI" className="text-black">UPI</option>
+                  <option value="Cash" className="text-black">Cash</option>
+                  <option value="Bank Transfer" className="text-black">Bank Transfer</option>
+                </select>
+                <button type="button" onClick={() => runBulkCleanup('checkout_paid')} className="px-2.5 py-1 rounded bg-emerald-600 text-white font-bold">
+                  Checked Out + Paid
+                </button>
+              </div>
+              <button type="button" onClick={() => runBulkCleanup('cancel')} className="px-3 py-1.5 rounded-lg bg-orange-600 text-white font-bold inline-flex items-center gap-1">
+                <Ban className="w-3.5 h-3.5" /> Mark Cancelled
+              </button>
+              <button type="button" onClick={() => runBulkCleanup('delete')} className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-bold inline-flex items-center gap-1">
+                <Trash2 className="w-3.5 h-3.5" /> Delete Selected
+              </button>
+              <button type="button" onClick={() => setSelectedIds([])} className="px-2 py-1 text-slate-300 hover:text-white">
+                Clear
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
+      {/* Helpful Guidance Tip for Past/Upcoming Unallocated */}
+      {tab === 'Past Unallocated' && filtered.length > 0 && (
+        <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+          <strong>Safe Cleanup Guide:</strong> These bookings all have check-out dates <strong>before {today}</strong>. Click <strong>Select Test / Duplicates</strong> → <strong>Delete Selected</strong> first, then select confirmed past stays → <strong>Checked Out + Paid</strong> (or <strong>Mark Cancelled</strong> for abandoned Pending web attempts). No need to assign physical room numbers to old stays!
+        </div>
+      )}
+
+      {tab === 'Upcoming Unallocated' && filtered.length > 0 && (
+        <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900">
+          <strong>Manual Room Review:</strong> Confirm <strong>AC / Non-AC</strong> and pick an available physical room right in each row below — clicking <strong>Assign</strong> immediately blocks it on your Hourly Calendar!
+        </div>
+      )}
+
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
-        <table className="w-full text-left border-collapse text-xs min-w-[900px]">
+        <table className="w-full text-left border-collapse text-xs min-w-[980px]">
           <thead>
             <tr className="bg-slate-100 text-[10px] uppercase tracking-wider text-slate-600">
+              <th className="p-3 w-9">
+                <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAll} className="accent-[#141926]" />
+              </th>
               <th className="p-3">Folio</th>
               <th className="p-3">Guest</th>
-              <th className="p-3">Room</th>
+              <th className="p-3">Room / Assign</th>
               <th className="p-3">Source</th>
               <th className="p-3">Check-In / Out</th>
               <th className="p-3">Status</th>
@@ -151,22 +293,71 @@ export const PmsReservationsView: React.FC<Props> = ({ store, onAction, onOpenNe
           </thead>
           <tbody className="divide-y divide-slate-200">
             {filtered.length === 0 ? (
-              <tr><td colSpan={8} className="p-10 text-center text-slate-400">No reservations match the selected filter.</td></tr>
+              <tr><td colSpan={9} className="p-10 text-center text-slate-400">No reservations match this filter.</td></tr>
             ) : (
               filtered.map((r) => {
                 const rm = r.roomId ? store.rooms.find((x) => x.id === r.roomId) : undefined;
                 const s = computeFolioSummary(r);
+                const pick = assignPick[r.id] || { roomId: '', ac: r.acPreference || 'AC' };
+                const freeRooms = !r.roomId
+                  ? activeRooms.filter((room) => isRoomFree(store, room.id, r.checkIn, r.checkOut, r.id))
+                  : [];
+
                 return (
-                  <tr key={r.id} className="hover:bg-amber-50/40">
+                  <tr key={r.id} className={`hover:bg-amber-50/40 ${selectedIds.includes(r.id) ? 'bg-amber-50/70' : ''}`}>
+                    <td className="p-3">
+                      <input type="checkbox" checked={selectedIds.includes(r.id)} onChange={() => toggleSelectOne(r.id)} className="accent-[#141926]" />
+                    </td>
                     <td className="p-3 font-mono font-bold text-[#B8860B]">{r.folioNo}</td>
                     <td className="p-3">
                       <p className="font-bold text-slate-900">{r.guest.name}</p>
                       <p className="text-[11px] text-slate-500">{r.guest.phone || '—'}</p>
                     </td>
                     <td className="p-3">
-                      <span className="font-bold text-slate-800">{rm ? rm.number : 'TBA'}</span>{' '}
-                      <span className={`text-[9px] font-extrabold px-1 py-0.5 rounded ${(r.acPreference || 'AC') === 'AC' ? 'bg-sky-100 text-sky-800' : 'bg-amber-100 text-amber-800'}`}>{r.acPreference || 'AC'}</span>
-                      <span className="block text-[10px] text-slate-500">{getCategoryMeta(r.categoryId).shortName}</span>
+                      {rm ? (
+                        <>
+                          <span className="font-bold text-slate-800">{rm.number}</span>{' '}
+                          <span className={`text-[9px] font-extrabold px-1 py-0.5 rounded ${(r.acPreference || 'AC') === 'AC' ? 'bg-sky-100 text-sky-800' : 'bg-amber-100 text-amber-800'}`}>{r.acPreference || 'AC'}</span>
+                          <span className="block text-[10px] text-slate-500">{getCategoryMeta(r.categoryId).shortName}</span>
+                        </>
+                      ) : tab === 'Upcoming Unallocated' ? (
+                        <div className="flex flex-wrap items-center gap-1">
+                          <select
+                            value={pick.ac}
+                            onChange={(e) => setAssignPick((p) => ({ ...p, [r.id]: { ...pick, ac: e.target.value as AcPreference } }))}
+                            className="px-1.5 py-1 rounded border border-slate-300 bg-white text-[10px] font-bold"
+                          >
+                            <option value="AC">AC</option>
+                            <option value="Non-AC">Non-AC</option>
+                          </select>
+                          <select
+                            value={pick.roomId}
+                            onChange={(e) => setAssignPick((p) => ({ ...p, [r.id]: { ...pick, roomId: e.target.value } }))}
+                            className="px-1.5 py-1 rounded border border-blue-300 bg-white text-[10px] font-bold"
+                          >
+                            <option value="">Pick room...</option>
+                            {freeRooms.map((fr) => (
+                              <option key={fr.id} value={fr.id}>
+                                {fr.number} ({getCategoryMeta(fr.categoryId).shortName})
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={!pick.roomId}
+                            onClick={() => onAction('quick_assign_room', { id: r.id, roomId: pick.roomId, acPreference: pick.ac })}
+                            className="px-2 py-1 rounded bg-blue-600 text-white text-[10px] font-bold disabled:opacity-40"
+                          >
+                            Assign
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <span className="font-bold text-amber-700">Unallocated</span>{' '}
+                          <span className={`text-[9px] font-extrabold px-1 py-0.5 rounded ${(r.acPreference || 'AC') === 'AC' ? 'bg-sky-100 text-sky-800' : 'bg-amber-100 text-amber-800'}`}>{r.acPreference || 'AC'}</span>
+                          <span className="block text-[10px] text-slate-500">{getCategoryMeta(r.categoryId).shortName}</span>
+                        </>
+                      )}
                     </td>
                     <td className="p-3">
                       <span className="font-semibold text-slate-700">{r.source}</span>
@@ -213,6 +404,18 @@ export const PmsReservationsView: React.FC<Props> = ({ store, onAction, onOpenNe
                           className="px-2.5 py-1.5 rounded-lg bg-[#141926] text-[#D4AF37] font-bold text-[11px] inline-flex items-center gap-1"
                         >
                           <FileText className="w-3 h-3" /> Folio
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm(`Delete ${r.folioNo} (${r.guest.name})?`)) {
+                              onAction('delete_reservation', { id: r.id });
+                            }
+                          }}
+                          className="p-1.5 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200"
+                          title="Delete booking"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </td>

@@ -23,10 +23,11 @@ import {
   Plus,
   CheckCircle2,
   AlertTriangle,
+  Search,
 } from 'lucide-react';
 import { PROPERTY_INFO, type PmsReservation, type PmsStoreData } from '@/lib/pms/types';
 import { fetchPmsStore, sendPmsAction } from '@/lib/pms/client';
-import { formatDateTimeDisplay } from '@/lib/pms/helpers';
+import { computeFolioSummary, formatDateTimeDisplay, formatINR, formatShortDate } from '@/lib/pms/helpers';
 import { portalLogout, type PortalRole } from '@/services/cloudSync';
 import { PmsDashboardView } from './PmsDashboardView';
 import { PmsCalendarView } from './PmsCalendarView';
@@ -85,6 +86,9 @@ export const PmsWorkspace: React.FC<Props> = ({ role, onLoggedOut }) => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [clockText, setClockText] = useState('');
+  const [globalQuery, setGlobalQuery] = useState('');
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [reservationsInitialTab, setReservationsInitialTab] = useState<string>('All');
 
   const [bookingModal, setBookingModal] = useState<{
     open: boolean;
@@ -156,6 +160,23 @@ export const PmsWorkspace: React.FC<Props> = ({ role, onLoggedOut }) => {
 
   const activeFolioRes = folioResId && store ? store.reservations.find((r) => r.id === folioResId) || null : null;
   const currentNav = NAV_ITEMS.find((n) => n.id === activeView);
+
+  const globalResults = React.useMemo(() => {
+    if (!store || !globalQuery.trim()) return [];
+    const q = globalQuery.toLowerCase().trim();
+    return store.reservations
+      .filter((r) => {
+        const rm = r.roomId ? store.rooms.find((x) => x.id === r.roomId)?.number || '' : '';
+        return (
+          r.guest.name.toLowerCase().includes(q) ||
+          r.folioNo.toLowerCase().includes(q) ||
+          (r.guest.phone || '').toLowerCase().includes(q) ||
+          (r.sourceBookingId || '').toLowerCase().includes(q) ||
+          rm.toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 12);
+  }, [store, globalQuery]);
 
   if (loading && !store) {
     return (
@@ -242,6 +263,73 @@ export const PmsWorkspace: React.FC<Props> = ({ role, onLoggedOut }) => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            {/* Global Search: Guest Name / Folio # / Mobile / Room # */}
+            <div className="relative w-48 sm:w-64">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                value={globalQuery}
+                onFocus={() => setGlobalSearchOpen(true)}
+                onBlur={() => setTimeout(() => setGlobalSearchOpen(false), 180)}
+                onChange={(e) => {
+                  setGlobalQuery(e.target.value);
+                  setGlobalSearchOpen(true);
+                }}
+                placeholder="Search name, folio, mobile..."
+                className="w-full pl-8 pr-7 py-1.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-[#B8860B] focus:outline-none text-xs font-medium"
+              />
+              {globalQuery && (
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setGlobalQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+
+              {globalSearchOpen && globalQuery.trim() && (
+                <div className="absolute right-0 mt-1.5 w-80 sm:w-96 max-h-96 overflow-y-auto bg-white border border-slate-200 rounded-2xl shadow-2xl z-[150] divide-y divide-slate-100">
+                  {globalResults.length === 0 ? (
+                    <div className="p-4 text-center text-xs text-slate-400">No bookings match &ldquo;{globalQuery}&rdquo;.</div>
+                  ) : (
+                    globalResults.map((r) => {
+                      const rm = r.roomId && store ? store.rooms.find((x) => x.id === r.roomId) : undefined;
+                      const sum = computeFolioSummary(r);
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            setFolioResId(r.id);
+                            setGlobalSearchOpen(false);
+                          }}
+                          className="w-full text-left px-3.5 py-2.5 hover:bg-amber-50 transition-colors flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-bold text-slate-900 truncate">
+                              {r.guest.name}{' '}
+                              <span className="font-mono text-[10px] text-[#B8860B]">{r.folioNo}</span>
+                            </div>
+                            <div className="text-[10px] text-slate-500 truncate">
+                              {r.guest.phone || 'No phone'} · {rm ? `Rm ${rm.number}` : 'Unallocated'} · {r.acPreference || 'AC'} · {formatShortDate(r.checkIn)}
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <span className="block text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">{r.status}</span>
+                            <span className={`text-[10px] font-mono font-bold ${sum.balanceDue > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+                              {sum.balanceDue > 0 ? `Due ${formatINR(sum.balanceDue)}` : 'Paid'}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+
             <div className="hidden xl:flex items-center gap-3 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200">
               <div>
                 <span className="text-[9px] font-bold uppercase text-slate-400 block">Last Close</span>
@@ -300,12 +388,21 @@ export const PmsWorkspace: React.FC<Props> = ({ role, onLoggedOut }) => {
               onOpenNewBooking={(opts) => setBookingModal({ open: true, ...opts })}
               onOpenEditBooking={(res) => setBookingModal({ open: true, edit: res })}
               onOpenFolio={(res) => setFolioResId(res.id)}
-              onSwitchToList={() => setActiveView('reservations')}
+              onSwitchToList={() => {
+                setReservationsInitialTab('Upcoming Unallocated');
+                setActiveView('reservations');
+              }}
               onSwitchToAvailability={() => setActiveView('availability')}
             />
           )}
           {store && activeView === 'reservations' && (
-            <PmsReservationsView store={store} onAction={handleAction} onOpenNew={() => setBookingModal({ open: true })} onOpenFolio={(res) => setFolioResId(res.id)} />
+            <PmsReservationsView
+              store={store}
+              initialTab={reservationsInitialTab}
+              onAction={handleAction}
+              onOpenNew={() => setBookingModal({ open: true })}
+              onOpenFolio={(res) => setFolioResId(res.id)}
+            />
           )}
           {store && activeView === 'frontdesk' && <PmsFrontDeskView store={store} onAction={handleAction} />}
           {store && activeView === 'expenses' && <PmsExpensesView store={store} onAction={handleAction} />}

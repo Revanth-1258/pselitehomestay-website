@@ -113,11 +113,106 @@ export async function POST(request: Request) {
 
     switch (action) {
       case 'sync_website_bookings': {
-        const count = await importWebsiteBookings(store, actor);
+        const skipPastPending = p.skipPastPending !== false;
+        const count = await importWebsiteBookings(store, actor, { skipPastPending });
         message =
           count > 0
-            ? `Imported ${count} new booking(s) from the website.`
-            : 'All website bookings are already synced into PMS.';
+            ? `Imported ${count} new booking(s) from the website${skipPastPending ? ' (skipped old Pending attempts)' : ''}.`
+            : 'All relevant website bookings are already synced into PMS.';
+        break;
+      }
+
+      case 'delete_reservation': {
+        const id = str(p.id, 64);
+        const res = store.reservations.find((r) => r.id === id);
+        if (!res) return json({ ok: false, error: 'Reservation not found.' }, 404);
+        if (res.status === 'In House' && res.roomId) {
+          const rm = store.rooms.find((r) => r.id === res.roomId);
+          if (rm) rm.occStatus = 'Vacant';
+        }
+        store.reservations = store.reservations.filter((r) => r.id !== id);
+        appendAudit(store, actor, 'DELETE_RESERVATION', res.folioNo, `Deleted reservation for ${res.guest.name}.`);
+        message = `Deleted ${res.folioNo} (${res.guest.name}).`;
+        break;
+      }
+
+      case 'bulk_cleanup_reservations': {
+        const ids = Array.isArray(p.ids) ? new Set(p.ids.map((x) => str(x, 64))) : new Set<string>();
+        const mode = str(p.mode, 32); // 'checkout' | 'checkout_paid' | 'cancel' | 'delete'
+        const payMode = (str(p.paymentMode, 32) || 'UPI') as PaymentMode;
+        if (ids.size === 0) return json({ ok: false, error: 'Select at least one reservation.' }, 400);
+
+        let affected = 0;
+        if (mode === 'delete') {
+          for (const res of store.reservations) {
+            if (!ids.has(res.id)) continue;
+            if (res.status === 'In House' && res.roomId) {
+              const rm = store.rooms.find((r) => r.id === res.roomId);
+              if (rm) rm.occStatus = 'Vacant';
+            }
+            affected++;
+          }
+          store.reservations = store.reservations.filter((r) => !ids.has(r.id));
+          appendAudit(store, actor, 'BULK_DELETE', 'Reservations', `Deleted ${affected} reservation(s).`);
+          message = `Deleted ${affected} reservation(s).`;
+        } else {
+          for (const res of store.reservations) {
+            if (!ids.has(res.id)) continue;
+            if (mode === 'cancel') {
+              if (res.status === 'In House' && res.roomId) {
+                const rm = store.rooms.find((r) => r.id === res.roomId);
+                if (rm) rm.occStatus = 'Vacant';
+              }
+              res.status = 'Cancelled';
+              res.updatedAt = new Date().toISOString();
+              affected++;
+            } else if (mode === 'checkout' || mode === 'checkout_paid') {
+              if (res.status === 'In House' && res.roomId) {
+                const rm = store.rooms.find((r) => r.id === res.roomId);
+                if (rm) rm.occStatus = 'Vacant';
+              }
+              res.status = 'Checked Out';
+              if (mode === 'checkout_paid') {
+                const due = computeFolioSummary(res).balanceDue;
+                if (due > 0) {
+                  res.payments.push({
+                    id: `pay-bulk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                    date: new Date().toISOString(),
+                    amount: due,
+                    type: 'payment',
+                    mode: payMode,
+                    note: 'Historical settlement during cleanup',
+                    recordedBy: actor,
+                  });
+                }
+              }
+              res.updatedAt = new Date().toISOString();
+              affected++;
+            }
+          }
+          const label = mode === 'cancel' ? 'Cancelled' : mode === 'checkout_paid' ? `Checked Out & Paid (${payMode})` : 'Checked Out';
+          appendAudit(store, actor, 'BULK_CLEANUP', 'Reservations', `Marked ${affected} reservation(s) as ${label}.`);
+          message = `Updated ${affected} reservation(s) → ${label}.`;
+        }
+        break;
+      }
+
+      case 'quick_assign_room': {
+        const res = store.reservations.find((r) => r.id === str(p.id, 64));
+        if (!res) return json({ ok: false, error: 'Reservation not found.' }, 404);
+        const newRoomId = str(p.roomId, 64);
+        const newRoom = store.rooms.find((rm) => rm.id === newRoomId);
+        if (!newRoom) return json({ ok: false, error: 'Select a valid room.' }, 400);
+        if (!store.settings.allowOverbooking && !isRoomFree(store, newRoomId, res.checkIn, res.checkOut, res.id)) {
+          return json({ ok: false, error: `Room ${newRoom.number} is already booked for those timings.` }, 409);
+        }
+        res.roomId = newRoom.id;
+        res.categoryId = newRoom.categoryId;
+        if (p.acPreference === 'AC' || p.acPreference === 'Non-AC') res.acPreference = p.acPreference;
+        if (res.status === 'Pending') res.status = 'Arrival';
+        res.updatedAt = new Date().toISOString();
+        appendAudit(store, actor, 'ASSIGN_ROOM', res.folioNo, `Assigned Room ${newRoom.number} (${res.acPreference || 'AC'}) to ${res.guest.name}.`);
+        message = `Assigned ${newRoom.number} (${res.acPreference || 'AC'}) to ${res.guest.name}.`;
         break;
       }
 
